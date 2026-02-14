@@ -149,8 +149,18 @@ function injectUI() {
         toggleChatBot(container, "⚠️ Not a profile page!");
         return;
         }
-        scrapeProfile();
-        toggleChatBot(container);
+        (async () => {
+
+  if (!location.pathname.startsWith("/in/")) {
+    toggleChatBot(container, "⚠️ Not a profile page!");
+    return;
+  }
+
+  const targetProfile = await scrapeProfile();
+  await generateAIMessage(targetProfile);
+
+})();
+
         
     });
 
@@ -278,6 +288,11 @@ async function scrapeProfile() {
     "Interests"
   ];
 
+  // /* ---------- Force LinkedIn to load sections ---------- */
+  // for (let i = 0; i < 5; i++) {
+  //   window.scrollTo(0, document.body.scrollHeight);
+  //   await new Promise(r => setTimeout(r, 800));
+  // }
 
   /* ---------- Basic info ---------- */
   data.name = document.querySelector("h1")?.innerText?.trim() || null;
@@ -294,153 +309,137 @@ async function scrapeProfile() {
   
 
   for (const section of sections) {
-    const rawTitle = section.querySelector("h2")?.innerText;
-    if (!rawTitle) continue; // No title, skip
 
-    const title = rawTitle.replace(/\s+/g, " ").trim();
+  const rawTitle = section.querySelector("h2")?.innerText;
+  if (!rawTitle) continue;
 
-    const matchedSection = TARGET_SECTIONS.find(s =>
-      title.includes(s)
-    );
+  const title = rawTitle.replace(/\s+/g, " ").trim();
 
-    if (!matchedSection) continue;
-    // console.log("priyanshu -> Processing section:", matchedSection);
-    
+  // ==============================
+  // 🔥 FORCE ABOUT DETECTION
+  // ==============================
+  if (title.toLowerCase().includes("about")) {
 
-    switch (matchedSection) {
+    const hiddenSpan = section.querySelector("span.visually-hidden");
 
-      /* ========== ABOUT (FIXED) ========== */
-      case "About": {
-        const aboutContainer = section.querySelector('[class="display-flex ph5 pv3"]');
-        // console.log("priyanshu About container:", aboutContainer);
-        if (!aboutContainer) {
-          console.log("priyanshu No About section found");
-          data.about = null;
-          break;
-        }
-
-        //  PRIMARY: visually-hidden always has full text
-        let aboutText =
-          aboutContainer.querySelector('span.visually-hidden')?.innerText?.trim();
-        // console.log("priyanshu About text (visually-hidden):", aboutText);
-
-        //  FALLBACK: aria-hidden text
-        if (!aboutText) {
-          aboutText =
-            aboutContainer.querySelector('span[aria-hidden="true"]')
-              ?.innerText?.trim();
-        }
-
-        data.about = aboutText || null;
-
-        break;
-      }
-
-      /* ========== FEATURED(FIXED)  ========== */
-      case "Featured": {
-        // 1️⃣ Force LinkedIn to render Featured
-        section.scrollIntoView({ behavior: "instant", block: "center" });
-        await new Promise(r => setTimeout(r, 800));
-
-        const carousel = section.querySelector(".pvs-carousel");
-        if (!carousel) {
-          console.warn("Featured carousel not found");
-          data.featured = [];
-          break;
-        }
-
-        const items = carousel.querySelectorAll("li.artdeco-carousel__item");
-        // console.log("priyanshu Featured items found:", items.length);
-
-        data.featured = [...items].map(item => {
-          const textSpan = item.querySelector(
-            'div[class*="inline-show-more-text"] span[dir="ltr"]'
-          );
-          // console.log("priyanshu Featured item text span:", textSpan);
-
-          return {
-            type: item.querySelector(
-              ".pvs-content__top-bar span[aria-hidden='true']"
-            )?.innerText?.trim() || null,
-
-            url: item.querySelector(
-              "a[href*='/feed/update/']"
-            )?.href || null,
-
-            text: textSpan?.innerText?.trim() || null
-          };
-        }).filter(f => f.text);
-
-        break;
-      }
-
-      /* ========== ACTIVITY (FIXED) ========== */
-      case "Activity":
-        data.activity = [
-          ...section.querySelectorAll(
-            'li.profile-creator-shared-feed-update__mini-container'
-          )
-        ].map(post => ({
-          text:
-            post.querySelector(
-              'div[class*="inline-show-more-text"] span[dir="ltr"]'
-            )?.innerText?.trim() || null,
-          url: post.querySelector('a[href*="/feed/update/"]')?.href || null,
-        }));
-        break;
-
-      /* ========== EXPERIENCE (unchanged) ========== */
-      case "Experience":
-        data.experience = [...section.querySelectorAll("li")]
-          .map(item => ({
-            role:
-              item.querySelector('span[aria-hidden="true"]')
-                ?.innerText?.trim() || null,
-            company:
-              item.querySelector('.t-black--light')
-                ?.innerText?.trim() || null,
-            duration:
-              item.querySelector('.t-normal')
-                ?.innerText?.trim() || null
-          }))
-          .filter(e => e.role);
-        break;
-
-      /* ========== EDUCATION (unchanged) ========== */
-      case "Education":
-        data.education = [...section.querySelectorAll("li")]
-          .map(item => ({
-            school:
-              item.querySelector('span[aria-hidden="true"]')
-                ?.innerText?.trim() || null,
-            degree:
-              item.querySelector('.t-black--light')
-                ?.innerText?.trim() || null
-          }))
-          .filter(e => e.school);
-        break;
-
-      /* ========== SKILLS (unchanged) ========== */
-      case "Skills":
-        data.skills = [...section.querySelectorAll(
-          'span[aria-hidden="true"]'
-        )]
-          .map(el => el.innerText.trim())
-          .filter(Boolean);
-        break;
-
-      /* ========== INTERESTS (unchanged) ========== */
-      case "Interests":
-        data.interests = [...section.querySelectorAll(
-          'span[aria-hidden="true"]'
-        )]
-          .map(el => el.innerText.trim())
-          .filter(Boolean);
-        break;
+    if (hiddenSpan) {
+      data.about = hiddenSpan.innerText.trim();
+    } else {
+      data.about = section.innerText.replace(/about/i, "").trim();
     }
   }
 
-  console.log("priyanshu  SCRAPED PROFILE DATA:", data);
+  const matchedSection = TARGET_SECTIONS.find(s =>
+    title.includes(s)
+  );
+
+  if (!matchedSection) continue;
+
+  switch (matchedSection) {
+
+    /* ========== FEATURED ========== */
+    case "Featured": {
+
+      section.scrollIntoView({ behavior: "instant", block: "center" });
+      await new Promise(r => setTimeout(r, 800));
+
+      const carousel = section.querySelector(".pvs-carousel");
+      if (!carousel) {
+        data.featured = [];
+        break;
+      }
+
+      const items = carousel.querySelectorAll("li.artdeco-carousel__item");
+
+      data.featured = [...items].map(item => {
+        const textSpan = item.querySelector(
+          'div[class*="inline-show-more-text"] span[dir="ltr"]'
+        );
+
+        return {
+          type: item.querySelector(
+            ".pvs-content__top-bar span[aria-hidden='true']"
+          )?.innerText?.trim() || null,
+
+          url: item.querySelector(
+            "a[href*='/feed/update/']"
+          )?.href || null,
+
+          text: textSpan?.innerText?.trim() || null
+        };
+      }).filter(f => f.text);
+
+      break;
+    }
+
+    /* ========== ACTIVITY ========== */
+    case "Activity":
+      data.activity = [
+        ...section.querySelectorAll(
+          'li.profile-creator-shared-feed-update__mini-container'
+        )
+      ].map(post => ({
+        text:
+          post.querySelector(
+            'div[class*="inline-show-more-text"] span[dir="ltr"]'
+          )?.innerText?.trim() || null,
+        url: post.querySelector('a[href*="/feed/update/"]')?.href || null,
+      }));
+      break;
+
+    /* ========== EXPERIENCE ========== */
+    case "Experience":
+      data.experience = [...section.querySelectorAll("li")]
+        .map(item => ({
+          role:
+            item.querySelector('span[aria-hidden="true"]')
+              ?.innerText?.trim() || null,
+          company:
+            item.querySelector('.t-black--light')
+              ?.innerText?.trim() || null,
+          duration:
+            item.querySelector('.t-normal')
+              ?.innerText?.trim() || null
+        }))
+        .filter(e => e.role);
+      break;
+
+    /* ========== EDUCATION ========== */
+    case "Education":
+      data.education = [...section.querySelectorAll("li")]
+        .map(item => ({
+          school:
+            item.querySelector('span[aria-hidden="true"]')
+              ?.innerText?.trim() || null,
+          degree:
+            item.querySelector('.t-black--light')
+              ?.innerText?.trim() || null
+        }))
+        .filter(e => e.school);
+      break;
+
+    /* ========== SKILLS ========== */
+    case "Skills":
+      data.skills = [...section.querySelectorAll(
+        'span[aria-hidden="true"]'
+      )]
+        .map(el => el.innerText.trim())
+        .filter(Boolean);
+      break;
+
+    /* ========== INTERESTS ========== */
+    case "Interests":
+      data.interests = [...section.querySelectorAll(
+        'span[aria-hidden="true"]'
+      )]
+        .map(el => el.innerText.trim())
+        .filter(Boolean);
+      break;
+  }
+}
+
+
+  console.log("priyanshu ✅ SCRAPED PROFILE DATA:", data);
 
   // /* ---------- Persist ---------- */
   // chrome.storage.local.get({ profiles: [] }, result => {
@@ -451,6 +450,79 @@ async function scrapeProfile() {
 
   return data;
 }
+function insertIntoMessageBox(message) {
+
+  const interval = setInterval(() => {
+
+    const box = document.querySelector('[contenteditable="true"]');
+
+    if (box) {
+      box.focus();
+      box.innerHTML = message;
+      clearInterval(interval);
+    }
+
+  }, 800);
+}
+
+
+// ======================================
+// AI MESSAGE GENERATION
+// ======================================
+async function generateAIMessage(targetProfile) {
+
+  chrome.storage.local.get("baseProfile", async (data) => {
+
+    if (!data.baseProfile) {
+      toggleChatBot(
+        document.getElementById("li-master-container"),
+        "❌ Save base profile first from popup!"
+      );
+      return;
+    }
+
+    try {
+
+      const response = await fetch("http://127.0.0.1:5000/generate-message", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          base_profile: JSON.stringify(data.baseProfile),
+          target_profile: JSON.stringify(targetProfile),
+          target_name: targetProfile.name
+        })
+      });
+
+      const result = await response.json();
+
+      if (!result.success || !result.match) {
+        toggleChatBot(
+          document.getElementById("li-master-container"),
+          "❌ No matching skills found."
+        );
+        return;
+      }
+
+      toggleChatBot(
+        document.getElementById("li-master-container"),
+        result.message
+      );
+
+      insertIntoMessageBox(result.message);
+
+    } catch (error) {
+      console.error("AI Error:", error);
+      toggleChatBot(
+        document.getElementById("li-master-container"),
+        "🔥 AI generation failed."
+      );
+    }
+
+  });
+}
+
 
 
 // Initial call to wait for profile and inject UI
